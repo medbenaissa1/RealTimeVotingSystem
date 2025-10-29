@@ -1,6 +1,8 @@
+import json
 import random
 import psycopg2
 import requests
+from confluent_kafka import SerializingProducer
 
 BASE_URL = "https://randomuser.me/api/?nat=fr"
 PARTIES = ["Management Party","Savior Party", "Tech Republic Party"]
@@ -99,8 +101,39 @@ def generate_voter_data():
 
         }
 
+    else:
+        return "Error fetching data"
+
+def insert_voters_data(connection, cursor, voter):
+    cursor.execute("""
+    INSERT INTO voters (voter_id, voter_name, date_of_birth, gender, nationality,registration_number, address_street, address_city, address_state, address_country,email, phone_number, cell_number, picture, registered_age)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+    """,(
+                     voter['voter_id'],voter['voter_name'],voter['date_of_birth'],voter['gender'],
+                     voter['nationality'],voter['registration_number'],voter['address_street'],voter['address_city'],voter['address_state'],
+                     voter['address_country'],voter['address_postcode'],voter['email'],
+                     voter['phone_number'],voter['cell_number'],voter['picture'],
+                     voter['registered_age'])
+                     
+                     
+                     )
+    connection.commit()
+
+
+
+def delivery_report(err,msg):
+    if err is not None:
+        print("Message delivery failed: {}".format(err))
+    else :
+        print(f"Message delivered to {msg.topic()}[{msg.partition()]")
+
+
+
+
 
 if __name__ == '__main__':
+
+    producer = SerializingProducer({"bootstrap.servers": "localhost:9092"})
     try :
         conn = psycopg2.connect("host=localhost dbname=voting user=postgres password=postgres port=5432")
         cur = conn.cursor()
@@ -113,7 +146,6 @@ if __name__ == '__main__':
         if len(candidates) == 0:
             for i in range(3):
                 candidate = generate_candidate_data(i,3)
-                print(candidate)
                 cur.execute("""INSERT INTO candidates (candidate_id, candidate_name, party_affiliation, biography, campaign_platform, photo_url) VALUES (%s, %s, %s, %s, %s, %s)""",
 
                             (
@@ -131,9 +163,14 @@ if __name__ == '__main__':
 
         for i in range(1000):
             voter_data = generate_voter_data()
-            print(voter_data)
-            break
-            #insert_voters(conn, cur, voter_data)
+            insert_voters_data(conn, cur, voter_data)
+
+            producer.produce(
+                topic="voters_topic",
+                key=voter_data['voter_id'],
+                value=json.dumps(voter_data)
+                on_delivery=delivery_report
+            )
 
 
     except Exception as e:
